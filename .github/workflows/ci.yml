@@ -1,0 +1,53 @@
+name: Robot checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Driver and UNO Q firmware
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check Python syntax and Bridge RPCs
+        run: |
+          python3 -m py_compile python/*.py
+          python3 .agents/skills/uno-q-miniauto/scripts/check_robot_contract.py --strict
+
+      - name: Validate the App Lab manifest
+        shell: ruby {0}
+        run: |
+          require "yaml"
+          app = YAML.safe_load(File.read("app.yaml"))
+          name = app.fetch("name")
+          abort "Expected a nonempty app name" unless name.is_a?(String) && !name.strip.empty?
+          %w[ports bricks].each do |field|
+            abort "Expected a list for #{field}" unless app.fetch(field, []).is_a?(Array)
+          end
+
+      - name: Test the driver ZIP for corruption
+        run: unzip -tq miniAutoDriver.zip
+
+      - uses: arduino/setup-arduino-cli@b3cda96fddef6af6c56b4c5efb5c47e2357935db # v2.1.0
+        with:
+          version: 1.5.1
+
+      - name: Compile the UNO Q sketch with its declared libraries
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install arduino:zephyr@0.55.2
+          arduino-cli lib update-index
+          arduino-cli compile --fqbn arduino:zephyr:unoq sketch
